@@ -248,6 +248,8 @@ export function invalidateCacheForSettingsChange() {
  */
 export function initializeTileRefreshPause(templateManager) {
   // Initialize smart cache system first
+  export function initializeTileRefreshPause(templateManager) {
+  // Initialize smart cache system first
   initializeSmartTileCache();
   
   // Load the saved pause state
@@ -258,7 +260,11 @@ export function initializeTileRefreshPause(templateManager) {
     originalDrawTemplateOnTile = templateManager.drawTemplateOnTile.bind(templateManager);
     
     // Wrap the original function with smart caching and freeze functionality
-    templateManager.drawTemplateOnTile = async function(tileBlob, tileCoords) {
+    templateManager.drawTemplateOnTile = async function(tileBlob, tileCoords, isColorPicker = false) {
+      if (isColorPicker) {
+        return await originalDrawTemplateOnTile(tileBlob, tileCoords, true);
+      }
+
       // Generate cache key for smart cache
       const cacheKey = generateCacheKey(tileCoords, this.templatesArray, tileBlob);
       
@@ -307,7 +313,11 @@ export function initializeTileRefreshPause(templateManager) {
 function applyTileRefreshPause(templateManager) {
   if (tileRefreshPaused) {
     // Replace the drawTemplateOnTile function with a paused version that uses frozen cache
-    templateManager.drawTemplateOnTile = function(tileBlob, tileCoords) {
+    templateManager.drawTemplateOnTile = async function(tileBlob, tileCoords, isColorPicker = false) {
+      if (isColorPicker && originalDrawTemplateOnTile) {
+        return await originalDrawTemplateOnTile(tileBlob, tileCoords, true);
+      }
+
       // Use the same formatting as the original function for consistency
       const tileKey = Array.isArray(tileCoords) ? 
         tileCoords[0].toString().padStart(4, '0') + ',' + tileCoords[1].toString().padStart(4, '0') : 
@@ -326,7 +336,11 @@ function applyTileRefreshPause(templateManager) {
   } else {
     // When resuming, restore the wrapped function that continues smart caching
     if (originalDrawTemplateOnTile) {
-      templateManager.drawTemplateOnTile = async function(tileBlob, tileCoords) {
+      templateManager.drawTemplateOnTile = async function(tileBlob, tileCoords, isColorPicker = false) {
+        if (isColorPicker) {
+          return await originalDrawTemplateOnTile(tileBlob, tileCoords, true);
+        }
+
         // Generate cache key for smart cache
         const cacheKey = generateCacheKey(tileCoords, this.templatesArray, tileBlob);
         
