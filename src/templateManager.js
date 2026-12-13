@@ -545,7 +545,7 @@ export default class TemplateManager {
 
     // Fast 1:1 path for Wplace color picker (1000x1000) so unpainted template pixels can be sampled
     if (isColorPicker) {
-      console.log('[SkirkPicker]', { tileCoords, templatesCount: templatesToDraw.length, drawMult: this.drawMult });
+      //console.log('[SkirkPicker]', { tileCoords, templatesCount: templatesToDraw.length, drawMult: this.drawMult });
       const pickCanvas = document.createElement('canvas');
       pickCanvas.width = this.tileSize;
       pickCanvas.height = this.tileSize;

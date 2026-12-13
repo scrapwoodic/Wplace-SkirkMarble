@@ -1351,7 +1351,7 @@ function observeBlack() {
       // Attempts to find the "Paint Pixel" element for anchoring
       const paintPixel = black.parentNode.parentNode.parentNode.parentNode.querySelector('h2');
 
-      paintPixel.parentNode?.appendChild(move); // Adds the move button
+      paintPixel?.parentNode?.appendChild(move); // Adds the move button
     }
   });
 
@@ -4619,7 +4619,7 @@ function buildOverlayMain() {
       }).buildElement()
       .buildElement() // Close bm-contain-buttons-template
       .addTextarea({'id': overlayMain.outputStatusId, 'placeholder': `Status: Sleeping...\nVersion: ${version}`, 'readOnly': true}).buildElement()
-      .addDiv({'id': 'bm-contain-buttons-action', 'style': 'position: relative; padding-bottom: 22px;'})
+      .addDiv({'id': 'bm-contain-buttons-action'})
         .addDiv({'style': 'display: flex; gap: 6px; align-items: center;'})
           .addButton({'id': 'bm-button-convert', 'className': 'bm-help', 'innerHTML': '🎨', 'title': 'Template Color Converter'}, 
             (instance, button) => {
@@ -4787,8 +4787,9 @@ function buildOverlayMain() {
             });
           }).buildElement()
         .buildElement()
-        .addDiv({'style': 'position: absolute; left: 0; bottom: 2px; text-align: left; padding: 0; pointer-events: auto; user-select: text; line-height: 12px;'}).
-        addSmall({'textContent': `Made by SwingTheVine | Fork Seris0 | Mod Scrap_momo05 | v${version}`, 'style': 'color: #94a3b8; font-size: 0.74em; opacity: 0.85;'}).buildElement()       .buildElement()
+        .addDiv({'style': 'margin-top: 6px; text-align: left; padding: 0; pointer-events: auto; user-select: text; line-height: 14px;'})
+        .addSmall({'textContent': `Made by SwingTheVine | Fork Seris0 | Mod Scrap_momo05 | v${version}`, 'style': 'color: #94a3b8; font-size: 0.72em; opacity: 0.85;'}).buildElement()
+      .buildElement()
       .buildElement()
     .buildElement()
   .buildOverlay(document.body);
