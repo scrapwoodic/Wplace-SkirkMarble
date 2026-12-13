@@ -593,13 +593,11 @@ export default class TemplateManager {
               if (hasDisabledColors && currentTemplate.isColorDisabled([tr, tg, tb])) continue;
 
               const pIdx = (gy * this.tileSize + gx) * 4;
-              // Only stamp template color onto unpainted pixels (keeps painted pixels intact)
-              if (pickData[pIdx + 3] < 64) {
-                pickData[pIdx] = tr;
-                pickData[pIdx + 1] = tg;
-                pickData[pIdx + 2] = tb;
-                pickData[pIdx + 3] = 255;
-              }
+              // Always stamp template color so unpainted AND wrong pixels pick the template color
+              pickData[pIdx] = tr;
+              pickData[pIdx + 1] = tg;
+              pickData[pIdx + 2] = tb;
+              pickData[pIdx + 3] = 255;
             }
           }
         }

@@ -179,7 +179,7 @@ inject(() => {
         });
     } else if (contentType.includes('image/') && (!endpointName.includes('openfreemap') && !endpointName.includes('maps'))) {
       // Bypass 3x template overlay for Wplace color picker requests (plain URL string)
-      if (typeof args[0] === 'string') return response;
+      //if (typeof args[0] === 'string') return response;
 
       // Fetch custom for all images but opensourcemap
 
