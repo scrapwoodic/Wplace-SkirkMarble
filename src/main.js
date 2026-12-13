@@ -4619,7 +4619,7 @@ function buildOverlayMain() {
       }).buildElement()
       .buildElement() // Close bm-contain-buttons-template
       .addTextarea({'id': overlayMain.outputStatusId, 'placeholder': `Status: Sleeping...\nVersion: ${version}`, 'readOnly': true}).buildElement()
-      .addDiv({'id': 'bm-contain-buttons-action'})
+      .addDiv({'id': 'bm-contain-buttons-action', 'style': 'display: flex; flex-direction: column; align-items: flex-start;'})
         .addDiv({'style': 'display: flex; gap: 6px; align-items: center;'})
           .addButton({'id': 'bm-button-convert', 'className': 'bm-help', 'innerHTML': '🎨', 'title': 'Template Color Converter'}, 
             (instance, button) => {
