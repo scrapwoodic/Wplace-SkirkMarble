@@ -248,8 +248,6 @@ export function invalidateCacheForSettingsChange() {
  */
 export function initializeTileRefreshPause(templateManager) {
   // Initialize smart cache system first
-  export function initializeTileRefreshPause(templateManager) {
-  // Initialize smart cache system first
   initializeSmartTileCache();
   
   // Load the saved pause state
