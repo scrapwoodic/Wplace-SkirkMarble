@@ -185,7 +185,7 @@ export default class ApiManager {
           const blobUUID = data['blobID'];
           const blobData = data['blobData'];
           
-          const templateBlob = await this.templateManager.drawTemplateOnTile(blobData, tileCoordsTile);
+          const templateBlob = await this.templateManager.drawTemplateOnTile(blobData, tileCoords, event.data.isColorPicker);
 
           window.postMessage({
             source: 'blue-marble',

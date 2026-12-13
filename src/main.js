@@ -214,7 +214,8 @@ inject(() => {
           endpoint: endpointName,
           blobID: blobUUID,
           blobData: blob,
-          blink: blink
+          blink: blink,
+          isColorPicker: typeof args[0] === 'string'
         });
       }).catch(exception => {
         const elapsed = Date.now();
