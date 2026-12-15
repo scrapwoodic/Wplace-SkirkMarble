@@ -441,49 +441,43 @@ export default class TemplateManager {
       const m = this.drawMult;
       const srcW = bitmap.width;
       const outW = Math.floor(srcW / m), outH = Math.floor(bitmap.height / m);
-      const CHUNK_ROWS = 64;
 
       const strip = document.createElement('canvas');
-      strip.width = srcW;
-      strip.height = Math.min(CHUNK_ROWS, outH) * m;
+      strip.width = srcW; strip.height = 1;
       const sctx = strip.getContext('2d', { willReadFrequently: true });
       sctx.imageSmoothingEnabled = false;
       sctx.globalCompositeOperation = 'copy';
 
       const out = new ImageData(outW, outH);
       const oData = out.data;
-      const disabledMemo = new Map();
+      const disabledMemo = new Map(); // packed RGB -> boolean
 
-      for (let j0 = 0; j0 < outH; j0 += CHUNK_ROWS) {
-        const rows = Math.min(CHUNK_ROWS, outH - j0);
-        const srcH = rows * m;
-        sctx.drawImage(bitmap, 0, j0 * m, srcW, srcH, 0, 0, srcW, srcH);
-        const chunkData = sctx.getImageData(0, 0, srcW, srcH).data;
+      for (let j = 0; j < outH; j++) {
+        sctx.drawImage(bitmap, 0, j * m + 1, srcW, 1, 0, 0, srcW, 1);
+        const row = sctx.getImageData(0, 0, srcW, 1).data;
 
-        for (let r = 0; r < rows; r++) {
-          const j = j0 + r;
-          const rowOffset = (r * m + 1) * srcW;
+        for (let i = 0; i < outW; i++) {
+          const sIdx = (i * m + 1) * 4;
+          if (row[sIdx + 3] < 64) {continue;}
+          const r = row[sIdx], g = row[sIdx + 1], b = row[sIdx + 2];
+          if (r === 222 && g === 250 && b === 206) {continue;} // Ignore #deface
 
-          for (let i = 0; i < outW; i++) {
-            const sIdx = (rowOffset + i * m + 1) * 4;
-            if (chunkData[sIdx + 3] < 64) {continue;}
-            const cr = chunkData[sIdx], cg = chunkData[sIdx + 1], cb = chunkData[sIdx + 2];
-            if (cr === 222 && cg === 250 && cb === 206) {continue;} // Ignore #deface
-
-            if (disabled.length) {
-              const packed = (cr << 16) | (cg << 8) | cb;
-              let isOff = disabledMemo.get(packed);
-              if (isOff === undefined) {
-                isOff = owner.isColorDisabled([cr, cg, cb]);
-                disabledMemo.set(packed, isOff);
-              }
-              if (isOff) {continue;}
+          if (disabled.length) {
+            const packed = (r << 16) | (g << 8) | b;
+            let isOff = disabledMemo.get(packed);
+            if (isOff === undefined) {
+              isOff = owner.isColorDisabled([r, g, b]);
+              disabledMemo.set(packed, isOff);
             }
-
-            const oIdx = (j * outW + i) * 4;
-            oData[oIdx] = cr; oData[oIdx + 1] = cg; oData[oIdx + 2] = cb; oData[oIdx + 3] = 255;
+            if (isOff) {continue;}
           }
+
+          const oIdx = (j * outW + i) * 4;
+          oData[oIdx] = r; oData[oIdx + 1] = g; oData[oIdx + 2] = b; oData[oIdx + 3] = 255;
         }
+
+        // Let the UI breathe on slow devices
+        if ((j & 255) === 255) {await new Promise(r => setTimeout(r, 0));}
       }
 
       const layer = document.createElement('canvas');
@@ -493,7 +487,7 @@ export default class TemplateManager {
     })();
 
     this.pickerLayerCache.set(bitmap, { sig, promise });
-    promise.catch(() => {
+    promise.catch(() => { // Don't keep a failed build around
       if (this.pickerLayerCache.get(bitmap)?.promise === promise) {this.pickerLayerCache.delete(bitmap);}
     });
     return promise;
@@ -1132,7 +1126,6 @@ export default class TemplateManager {
           realTileCtx.drawImage(realTileBitmap, 0, 0, drawSize, drawSize);
           
           tileImageData = realTileCtx.getImageData(0, 0, drawSize, drawSize);
-          realTileBitmap.close?.();
           debugLog(`[Fresh Analysis] Using fresh tile data for ${tileKey}`);
         }
         
