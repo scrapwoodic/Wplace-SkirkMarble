@@ -18,7 +18,7 @@ let smartTileCache = new Map(); // Persistent cache with LRU eviction
 let cacheAccessOrder = new Map(); // Track access times for LRU
 let cacheHits = 0;
 let cacheMisses = 0;
-let maxCacheSize = 500; // Increased cache size for better performance
+let maxCacheSize = 60; // Each entry is a full 3000x3000 PNG blob; 500 was a memory hog
 let cacheVersion = '1.0'; // Version for cache invalidation
 let lastCanvasChangeTime = 0; // Track when canvas was last modified
 

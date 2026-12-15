@@ -421,6 +421,67 @@ export default class TemplateManager {
     }
   }
 
+  /** Builds (and caches) a 1:1 opaque colour layer for a template tile, used by the colour picker.
+   * The 3x3 template bitmap is sampled at each block's centre once, then reused for every pick.
+   * Rebuilt only when the template's disabled-colour set changes.
+   * @param {ImageBitmap} bitmap - The 3x-scaled template tile bitmap
+   * @param {Template} owner - Template instance that owns the bitmap
+   * @returns {HTMLCanvasElement} A (width/drawMult) x (height/drawMult) canvas
+   */
+  getPickerLayer(bitmap, owner) {
+    if (!this.pickerLayerCache) {this.pickerLayerCache = new WeakMap();}
+
+    const disabled = owner?.getDisabledColors?.() || [];
+    const sig = disabled.length ? JSON.stringify(disabled) : '';
+    const cached = this.pickerLayerCache.get(bitmap);
+    if (cached && cached.sig === sig) {return cached.layer;}
+
+    const m = this.drawMult;
+    const srcW = bitmap.width, srcH = bitmap.height;
+    const outW = Math.floor(srcW / m), outH = Math.floor(srcH / m);
+
+    const src = document.createElement('canvas');
+    src.width = srcW; src.height = srcH;
+    const sctx = src.getContext('2d', { willReadFrequently: true });
+    sctx.imageSmoothingEnabled = false;
+    sctx.drawImage(bitmap, 0, 0);
+    const sData = sctx.getImageData(0, 0, srcW, srcH).data;
+
+    const out = new ImageData(outW, outH);
+    const oData = out.data;
+    const disabledMemo = new Map(); // packed RGB -> boolean
+
+    for (let j = 0; j < outH; j++) {
+      const rowBase = (j * m + 1) * srcW;
+      for (let i = 0; i < outW; i++) {
+        const sIdx = (rowBase + i * m + 1) * 4;
+        if (sData[sIdx + 3] < 64) {continue;}
+        const r = sData[sIdx], g = sData[sIdx + 1], b = sData[sIdx + 2];
+        if (r === 222 && g === 250 && b === 206) {continue;} // Ignore #deface
+
+        if (disabled.length) {
+          const packed = (r << 16) | (g << 8) | b;
+          let isOff = disabledMemo.get(packed);
+          if (isOff === undefined) {
+            isOff = owner.isColorDisabled([r, g, b]);
+            disabledMemo.set(packed, isOff);
+          }
+          if (isOff) {continue;}
+        }
+
+        const oIdx = (j * outW + i) * 4;
+        oData[oIdx] = r; oData[oIdx + 1] = g; oData[oIdx + 2] = b; oData[oIdx + 3] = 255;
+      }
+    }
+
+    const layer = document.createElement('canvas');
+    layer.width = outW; layer.height = outH;
+    layer.getContext('2d').putImageData(out, 0, 0);
+
+    this.pickerLayerCache.set(bitmap, { sig, layer });
+    return layer;
+  }
+
   /** Draws all templates on the specified tile.
    * This method handles the rendering of template overlays on individual tiles.
    * @param {File} tileBlob - The pixels that are placed on a tile
@@ -475,13 +536,39 @@ export default class TemplateManager {
           return {
             bitmap: template.chunked[tile],
             tileCoords: [coords[0], coords[1]],
-            pixelCoords: [coords[2], coords[3]]
+            pixelCoords: [coords[2], coords[3]],
+            owner: template // the Template instance this tile belongs to
           }
         });
 
         return matchingTileBlobs?.[0];
       })
     .filter(Boolean);
+
+    // ===== FAST PATH: Wplace colour picker (needs a plain 1000x1000 tile) =====
+    // Runs before any status/DOM work. Uses cached 1:1 template layers, so a pick
+    // costs one tile decode + a few drawImage calls + one PNG encode.
+    if (isColorPicker) {
+      if (templatesToDraw.length === 0) {return tileBlob;} // Nothing to stamp: hand the tile back untouched
+
+      const size = this.tileSize;
+      const pickBitmap = await createImageBitmap(tileBlob);
+      const useOffscreen = typeof OffscreenCanvas !== 'undefined';
+      const pickCanvas = useOffscreen ? new OffscreenCanvas(size, size) : Object.assign(document.createElement('canvas'), {width: size, height: size});
+      const pickCtx = pickCanvas.getContext('2d');
+      pickCtx.imageSmoothingEnabled = false;
+      pickCtx.drawImage(pickBitmap, 0, 0, size, size);
+      pickBitmap.close?.();
+
+      for (const t of templatesToDraw) {
+        const layer = this.getPickerLayer(t.bitmap, t.owner);
+        pickCtx.drawImage(layer, Number(t.pixelCoords[0]), Number(t.pixelCoords[1]));
+      }
+
+      return useOffscreen
+        ? await pickCanvas.convertToBlob({type: 'image/png'})
+        : await new Promise(resolve => pickCanvas.toBlob(resolve, 'image/png'));
+    }
 
     debugLog(templatesToDraw);
 
@@ -543,71 +630,6 @@ export default class TemplateManager {
     
     const tileBitmap = await createImageBitmap(tileBlob);
 
-    // Fast 1:1 path for Wplace color picker (1000x1000) so unpainted template pixels can be sampled
-    if (isColorPicker) {
-      //console.log('[SkirkPicker]', { tileCoords, templatesCount: templatesToDraw.length, drawMult: this.drawMult });
-      const pickCanvas = document.createElement('canvas');
-      pickCanvas.width = this.tileSize;
-      pickCanvas.height = this.tileSize;
-      const pickCtx = pickCanvas.getContext('2d', { willReadFrequently: true });
-      pickCtx.imageSmoothingEnabled = false;
-      pickCtx.drawImage(tileBitmap, 0, 0, this.tileSize, this.tileSize);
-
-      if (templatesToDraw.length > 0) {
-        const pickImg = pickCtx.getImageData(0, 0, this.tileSize, this.tileSize);
-        const pickData = pickImg.data;
-
-        for (let i = 0; i < templatesToDraw.length; i++) {
-          const template = templatesToDraw[i];
-          const currentTemplate = templateArray[i];
-          const hasDisabledColors = currentTemplate && currentTemplate.getDisabledColors().length > 0;
-
-          const tempW = template.bitmap.width;
-          const tempH = template.bitmap.height;
-          const tempCanvas = document.createElement('canvas');
-          tempCanvas.width = tempW;
-          tempCanvas.height = tempH;
-          const tempCtx = tempCanvas.getContext('2d', { willReadFrequently: true });
-          tempCtx.imageSmoothingEnabled = false;
-          tempCtx.drawImage(template.bitmap, 0, 0);
-          const tData = tempCtx.getImageData(0, 0, tempW, tempH).data;
-
-          const offsetX = Number(template.pixelCoords[0]);
-          const offsetY = Number(template.pixelCoords[1]);
-
-          for (let y = 1; y < tempH; y += this.drawMult) {
-            const gy = offsetY + Math.floor(y / this.drawMult);
-            if (gy < 0 || gy >= this.tileSize) continue;
-
-            for (let x = 1; x < tempW; x += this.drawMult) {
-              const gx = offsetX + Math.floor(x / this.drawMult);
-              if (gx < 0 || gx >= this.tileSize) continue;
-
-              const tIdx = (y * tempW + x) * 4;
-              const ta = tData[tIdx + 3];
-              if (ta < 64) continue;
-
-              const tr = tData[tIdx];
-              const tg = tData[tIdx + 1];
-              const tb = tData[tIdx + 2];
-              if (tr === 222 && tg === 250 && tb === 206) continue; // Ignore #deface
-              if (hasDisabledColors && currentTemplate.isColorDisabled([tr, tg, tb])) continue;
-
-              const pIdx = (gy * this.tileSize + gx) * 4;
-              // Always stamp template color so unpainted AND wrong pixels pick the template color
-              pickData[pIdx] = tr;
-              pickData[pIdx + 1] = tg;
-              pickData[pIdx + 2] = tb;
-              pickData[pIdx + 3] = 255;
-            }
-          }
-        }
-        pickCtx.putImageData(pickImg, 0, 0);
-      }
-
-      return await new Promise(resolve => pickCanvas.toBlob(resolve, 'image/png'));
-    }
-
     const canvas = document.createElement('canvas');
     canvas.width = drawSize;
     canvas.height = drawSize;
@@ -630,7 +652,7 @@ export default class TemplateManager {
       debugLog(template);
 
       // Get the corresponding template instance to check for disabled colors
-      const currentTemplate = templateArray[i]; // Use the correct template from the array
+      const currentTemplate = template.owner; // The template this tile actually belongs to
       const hasDisabledColors = currentTemplate && currentTemplate.getDisabledColors().length > 0;
       
                      // Check if any colors have enhanced mode enabled OR if wrong colors should be enhanced
