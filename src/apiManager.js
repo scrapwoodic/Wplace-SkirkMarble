@@ -161,6 +161,7 @@ export default class ApiManager {
               } else {
                 displayCoords.textContent = text;
               }
+              break; // First match is enough; scanning the rest of the page is wasted work
             }
           }
           break;

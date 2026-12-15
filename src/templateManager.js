@@ -422,11 +422,12 @@ export default class TemplateManager {
   }
 
   /** Builds (and caches) a 1:1 opaque colour layer for a template tile, used by the colour picker.
-   * The 3x3 template bitmap is sampled at each block's centre once, then reused for every pick.
+   * Reads only the centre row of each 3x3 block (1 strip at a time) instead of the whole
+   * 3000x3000 bitmap, so peak memory stays tiny - important on phones.
    * Rebuilt only when the template's disabled-colour set changes.
    * @param {ImageBitmap} bitmap - The 3x-scaled template tile bitmap
    * @param {Template} owner - Template instance that owns the bitmap
-   * @returns {HTMLCanvasElement} A (width/drawMult) x (height/drawMult) canvas
+   * @returns {Promise<HTMLCanvasElement>} A (width/drawMult) x (height/drawMult) canvas
    */
   getPickerLayer(bitmap, owner) {
     if (!this.pickerLayerCache) {this.pickerLayerCache = new WeakMap();}
@@ -434,52 +435,84 @@ export default class TemplateManager {
     const disabled = owner?.getDisabledColors?.() || [];
     const sig = disabled.length ? JSON.stringify(disabled) : '';
     const cached = this.pickerLayerCache.get(bitmap);
-    if (cached && cached.sig === sig) {return cached.layer;}
+    if (cached && cached.sig === sig) {return cached.promise;}
 
-    const m = this.drawMult;
-    const srcW = bitmap.width, srcH = bitmap.height;
-    const outW = Math.floor(srcW / m), outH = Math.floor(srcH / m);
+    const promise = (async () => {
+      const m = this.drawMult;
+      const srcW = bitmap.width;
+      const outW = Math.floor(srcW / m), outH = Math.floor(bitmap.height / m);
 
-    const src = document.createElement('canvas');
-    src.width = srcW; src.height = srcH;
-    const sctx = src.getContext('2d', { willReadFrequently: true });
-    sctx.imageSmoothingEnabled = false;
-    sctx.drawImage(bitmap, 0, 0);
-    const sData = sctx.getImageData(0, 0, srcW, srcH).data;
+      const strip = document.createElement('canvas');
+      strip.width = srcW; strip.height = 1;
+      const sctx = strip.getContext('2d', { willReadFrequently: true });
+      sctx.imageSmoothingEnabled = false;
+      sctx.globalCompositeOperation = 'copy';
 
-    const out = new ImageData(outW, outH);
-    const oData = out.data;
-    const disabledMemo = new Map(); // packed RGB -> boolean
+      const out = new ImageData(outW, outH);
+      const oData = out.data;
+      const disabledMemo = new Map(); // packed RGB -> boolean
 
-    for (let j = 0; j < outH; j++) {
-      const rowBase = (j * m + 1) * srcW;
-      for (let i = 0; i < outW; i++) {
-        const sIdx = (rowBase + i * m + 1) * 4;
-        if (sData[sIdx + 3] < 64) {continue;}
-        const r = sData[sIdx], g = sData[sIdx + 1], b = sData[sIdx + 2];
-        if (r === 222 && g === 250 && b === 206) {continue;} // Ignore #deface
+      for (let j = 0; j < outH; j++) {
+        sctx.drawImage(bitmap, 0, j * m + 1, srcW, 1, 0, 0, srcW, 1);
+        const row = sctx.getImageData(0, 0, srcW, 1).data;
 
-        if (disabled.length) {
-          const packed = (r << 16) | (g << 8) | b;
-          let isOff = disabledMemo.get(packed);
-          if (isOff === undefined) {
-            isOff = owner.isColorDisabled([r, g, b]);
-            disabledMemo.set(packed, isOff);
+        for (let i = 0; i < outW; i++) {
+          const sIdx = (i * m + 1) * 4;
+          if (row[sIdx + 3] < 64) {continue;}
+          const r = row[sIdx], g = row[sIdx + 1], b = row[sIdx + 2];
+          if (r === 222 && g === 250 && b === 206) {continue;} // Ignore #deface
+
+          if (disabled.length) {
+            const packed = (r << 16) | (g << 8) | b;
+            let isOff = disabledMemo.get(packed);
+            if (isOff === undefined) {
+              isOff = owner.isColorDisabled([r, g, b]);
+              disabledMemo.set(packed, isOff);
+            }
+            if (isOff) {continue;}
           }
-          if (isOff) {continue;}
+
+          const oIdx = (j * outW + i) * 4;
+          oData[oIdx] = r; oData[oIdx + 1] = g; oData[oIdx + 2] = b; oData[oIdx + 3] = 255;
         }
 
-        const oIdx = (j * outW + i) * 4;
-        oData[oIdx] = r; oData[oIdx + 1] = g; oData[oIdx + 2] = b; oData[oIdx + 3] = 255;
+        // Let the UI breathe on slow devices
+        if ((j & 255) === 255) {await new Promise(r => setTimeout(r, 0));}
       }
+
+      const layer = document.createElement('canvas');
+      layer.width = outW; layer.height = outH;
+      layer.getContext('2d').putImageData(out, 0, 0);
+      return layer;
+    })();
+
+    this.pickerLayerCache.set(bitmap, { sig, promise });
+    promise.catch(() => { // Don't keep a failed build around
+      if (this.pickerLayerCache.get(bitmap)?.promise === promise) {this.pickerLayerCache.delete(bitmap);}
+    });
+    return promise;
+  }
+
+  /** Fast, non-cryptographic hash of a blob's bytes (used to recognise an unchanged tile).
+   * @param {Blob} blob
+   * @returns {Promise<string>}
+   */
+  async hashBlob(blob) {
+    const buf = await blob.arrayBuffer();
+    const words = new Uint32Array(buf, 0, buf.byteLength >> 2);
+    let h = 2166136261 ^ buf.byteLength;
+    for (let i = 0; i < words.length; i++) {
+      h = Math.imul(h ^ words[i], 16777619);
+      h ^= h >>> 15;
     }
+    return (h >>> 0).toString(36) + '_' + buf.byteLength;
+  }
 
-    const layer = document.createElement('canvas');
-    layer.width = outW; layer.height = outH;
-    layer.getContext('2d').putImageData(out, 0, 0);
-
-    this.pickerLayerCache.set(bitmap, { sig, layer });
-    return layer;
+  /** Only repaints the status line when its text actually changed (avoids DOM work per tile). */
+  _setTileStatus(msg) {
+    if (this._lastTileStatus === msg) {return;}
+    this._lastTileStatus = msg;
+    this.overlay.handleDisplayStatus(msg);
   }
 
   /** Draws all templates on the specified tile.
@@ -502,6 +535,14 @@ export default class TemplateManager {
 
     debugLog(`Searching for templates in tile: "${tileCoords}"`);
 
+    // Matching tile keys per template, computed once per call (was recomputed 3x per template)
+    const matchCache = new Map();
+    const getMatches = (template) => {
+      let m = matchCache.get(template);
+      if (!m) {m = Object.keys(template.chunked).filter(tile => tile.startsWith(tileCoords)); matchCache.set(template, m);}
+      return m;
+    };
+
     const templateArray = this.templatesArray;
     debugLog(templateArray);
 
@@ -522,9 +563,7 @@ export default class TemplateManager {
         return isEnabled;
       })
       .map(template => {
-        const matchingTiles = Object.keys(template.chunked).filter(tile =>
-          tile.startsWith(tileCoords)
-        );
+        const matchingTiles = getMatches(template);
 
         if (matchingTiles.length === 0) {return null;} // Return null when nothing is found
 
@@ -546,10 +585,28 @@ export default class TemplateManager {
     .filter(Boolean);
 
     // ===== FAST PATH: Wplace colour picker (needs a plain 1000x1000 tile) =====
-    // Runs before any status/DOM work. Uses cached 1:1 template layers, so a pick
-    // costs one tile decode + a few drawImage calls + one PNG encode.
+    // Runs before any status/DOM work. Cached 1:1 layers + a small result cache keyed on the
+    // tile's bytes, so repeated picks on an unchanged tile skip decode AND encode entirely.
     if (isColorPicker) {
       if (templatesToDraw.length === 0) {return tileBlob;} // Nothing to stamp: hand the tile back untouched
+
+      const layers = await Promise.all(templatesToDraw.map(t => this.getPickerLayer(t.bitmap, t.owner)));
+
+      if (!this.pickerResultCache) {this.pickerResultCache = new Map();}
+      if (!this.pickerLayerIds) {this.pickerLayerIds = new WeakMap(); this.pickerLayerIdNext = 1;}
+      const layerKey = layers.map((layer, i) => {
+        let id = this.pickerLayerIds.get(layer);
+        if (!id) {id = this.pickerLayerIdNext++; this.pickerLayerIds.set(layer, id);}
+        return `${id}@${templatesToDraw[i].pixelCoords[0]},${templatesToDraw[i].pixelCoords[1]}`;
+      }).join('|');
+      const resultKey = `${tileCoords}|${layerKey}|${await this.hashBlob(tileBlob)}`;
+
+      const hit = this.pickerResultCache.get(resultKey);
+      if (hit) { // Refresh LRU position and return
+        this.pickerResultCache.delete(resultKey);
+        this.pickerResultCache.set(resultKey, hit);
+        return hit;
+      }
 
       const size = this.tileSize;
       const pickBitmap = await createImageBitmap(tileBlob);
@@ -560,14 +617,19 @@ export default class TemplateManager {
       pickCtx.drawImage(pickBitmap, 0, 0, size, size);
       pickBitmap.close?.();
 
-      for (const t of templatesToDraw) {
-        const layer = this.getPickerLayer(t.bitmap, t.owner);
-        pickCtx.drawImage(layer, Number(t.pixelCoords[0]), Number(t.pixelCoords[1]));
+      for (let i = 0; i < layers.length; i++) {
+        pickCtx.drawImage(layers[i], Number(templatesToDraw[i].pixelCoords[0]), Number(templatesToDraw[i].pixelCoords[1]));
       }
 
-      return useOffscreen
+      const result = useOffscreen
         ? await pickCanvas.convertToBlob({type: 'image/png'})
         : await new Promise(resolve => pickCanvas.toBlob(resolve, 'image/png'));
+
+      this.pickerResultCache.set(resultKey, result);
+      if (this.pickerResultCache.size > 6) { // Small LRU: tiles are ~100s of KB each
+        this.pickerResultCache.delete(this.pickerResultCache.keys().next().value);
+      }
+      return result;
     }
 
     debugLog(templatesToDraw);
@@ -583,9 +645,7 @@ export default class TemplateManager {
         const templateKey = `${template.sortID} ${template.authorID}`;
         if (this.isTemplateEnabled(templateKey)) {
           // Check if this template has tiles matching current coordinates
-          const matchingTiles = Object.keys(template.chunked).filter(tile =>
-            tile.startsWith(tileCoords)
-          );
+          const matchingTiles = getMatches(template);
           if (matchingTiles.length > 0) {
             this.currentlyDisplayedTemplates.add(templateKey);
             debugLog(`Smart Detection - Template actively displayed: ${template.displayName}`);
@@ -601,9 +661,7 @@ export default class TemplateManager {
         .filter(template => {
           // Filter templates to include only those with tiles matching current coordinates
           // AND that are enabled (not disabled)
-          const matchingTiles = Object.keys(template.chunked).filter(tile =>
-            tile.startsWith(tileCoords)
-          );
+          const matchingTiles = getMatches(template);
           
           // Check if template is enabled
           const templateKey = `${template.sortID} ${template.authorID}`;
@@ -618,16 +676,18 @@ export default class TemplateManager {
       const pixelCountFormatted = new Intl.NumberFormat().format(totalPixels);
       
       // Display status information about the templates being rendered
-      this.overlay.handleDisplayStatus(
-        `Displaying ${templateCount} template${templateCount == 1 ? '' : 's'}.\nTotal pixels: ${pixelCountFormatted}`
-      );
+      this._setTileStatus(        `Displaying ${templateCount} template${templateCount == 1 ? '' : 's'}.\nTotal pixels: ${pixelCountFormatted}`);
     } else {
-      this.overlay.handleDisplayStatus(`Displaying ${templateCount} templates.`);
+      this._setTileStatus(`Displaying ${templateCount} templates.`);
       this.currentlyDisplayedTemplates.clear();
       this.lastDisplayedCount = 0;
       debugLog(`[Smart Detection] No templates displayed`);
     }
     
+    // No template on this tile: the 3x upscale + PNG re-encode would change nothing visible,
+    // so hand back the original tile. (Set passthroughEmptyTiles = false to restore old behaviour.)
+    if (templateCount === 0 && this.passthroughEmptyTiles !== false) {return tileBlob;}
+
     const tileBitmap = await createImageBitmap(tileBlob);
 
     const canvas = document.createElement('canvas');
@@ -1334,6 +1394,8 @@ export default class TemplateManager {
         console.warn('Failed to render error map overlay:', error);
       }
     }
+
+    try { tileBitmap.close?.(); } catch (_) {}
 
     // Use compatible blob conversion
     return await new Promise((resolve, reject) => {

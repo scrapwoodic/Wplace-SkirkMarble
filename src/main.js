@@ -60,43 +60,39 @@ inject(() => {
   const consoleStyle = script?.getAttribute('bm-cStyle') || ''; // Gets the console style value that was passed in. Defaults to no styling if nothing was found
   const fetchedBlobQueue = new Map(); // Blobs being processed
 
-  // Observer to wait for the map to be ready and set window.bmmap
-  const observer = new MutationObserver(mutations => {
+  // Waits for the map to be ready and sets window.bmmap.
+  // The hook is installed ONCE (the old code re-wrapped Map.prototype.values on every DOM mutation,
+  // stacking wrappers, and returned an already-consumed iterator to the page). It is removed as soon as the map is found.
+  const originalMapValues = Map.prototype.values;
+  let mapHookInstalled = false;
+
+  const installMapHook = () => {
+    if (mapHookInstalled) {return;}
+    mapHookInstalled = true;
     try {
-      const original = Map.prototype.values;
       Map.prototype.values = function () {
-        if (Array.from(this).some(arr => arr.some(x => x && x.color))) {
-          return original.call(this);
-        }
-        const temp = original.call(this);
-        const entries = Array.from(temp);
-        
-        if(entries && entries.filter(x=>x['maps'] instanceof Set).length == 0) {
-          return temp;
-        }
-        entries.forEach((x, index) => {
+        try {
+          for (const x of originalMapValues.call(this)) {
             if (x && x['maps'] instanceof Set) {
-                Array.from(x['maps']).forEach((y, mapIndex) => {
-                    if(y){
-                      var flyTo = y.flyTo || y['flyTo'];
-                      if (flyTo) {
-                          window.bmmap = y;
-                          Map.prototype.values = original;
-                          observer.disconnect();
-                      }
-                    }
-                });
+              for (const y of x['maps']) {
+                if (y && (y.flyTo || y['flyTo'])) {
+                  window.bmmap = y;
+                  Map.prototype.values = originalMapValues; // Restore the TRUE original
+                  return originalMapValues.call(this);
+                }
+              }
             }
-            else {
-              return temp;
-            }
-        });
-        
-        return temp;
+          }
+        } catch (e) {}
+        return originalMapValues.call(this); // Always a fresh, unconsumed iterator
       };
-    }
-    catch (e){
-    }
+    } catch (e) {}
+  };
+
+  // Install on the first DOM mutation (same timing as before), then stop observing
+  const observer = new MutationObserver(() => {
+    installMapHook();
+    observer.disconnect();
   });
 
   observer.observe(document.body, {
@@ -141,7 +137,6 @@ inject(() => {
   window.fetch = async function(...args) {
 
     const response = await originalFetch.apply(this, args); // Sends a fetch
-    const cloned = response.clone(); // Makes a copy of the response
 
     // Retrieves the endpoint name. Unknown endpoint = "ignore"
     const endpointName = ((args[0] instanceof Request) ? args[0]?.url : args[0]) || 'ignore';
@@ -157,9 +152,19 @@ inject(() => {
       }, '*');
     }
 
-    // Check Content-Type to only process JSON
-    const contentType = cloned.headers.get('content-type') || '';
-    if (contentType.includes('application/json')) {
+    // Check Content-Type to only process JSON / tile images. Everything else is returned untouched (no clone).
+    const contentType = response.headers.get('content-type') || '';
+    const isJSON = contentType.includes('application/json');
+    const isTileImage = contentType.includes('image/') && !endpointName.includes('openfreemap') && !endpointName.includes('maps') && /\/tiles\//.test(endpointName);
+
+    // Only the endpoints Skirk Marble actually reads are parsed/posted (me, pixel, robots)
+    const isWantedJSON = isJSON && /(\/me(\/|\?|$))|pixel|robots/.test(endpointName);
+
+    if (!isWantedJSON && !isTileImage) {return response;}
+
+    const cloned = response.clone(); // Makes a copy of the response
+
+    if (isWantedJSON) {
 
 
       // Since this code does not run in the userscript, we can't use debugLog().
@@ -177,7 +182,7 @@ inject(() => {
         .catch(err => {
           console.error(`%c${name}%c: Failed to parse JSON: `, consoleStyle, '', err);
         });
-    } else if (contentType.includes('image/') && (!endpointName.includes('openfreemap') && !endpointName.includes('maps'))) {
+    } else if (isTileImage) {
       // Bypass 3x template overlay for Wplace color picker requests (plain URL string)
       //if (typeof args[0] === 'string') return response;
 
@@ -9810,6 +9815,7 @@ function startMiniTrackerAutoUpdate() {
   // Only start auto-update if mini tracker is enabled
   if (getMiniTrackerEnabled()) {
     miniTrackerAutoUpdateInterval = setInterval(() => {
+      if (document.hidden) return;
       const isStillEnabled = getMiniTrackerEnabled();
       if (isStillEnabled) {
         updateMiniTracker();
@@ -9836,6 +9842,7 @@ function startTopBarAutoUpdate() {
   
   if (getTopBarEnabled()) {
     topBarAutoUpdateInterval = setInterval(() => {
+      if (document.hidden) return;
       const isStillEnabled = getTopBarEnabled();
       if (isStillEnabled) {
         createTopProgressBar();
@@ -9883,6 +9890,7 @@ function startLeftBadgesAutoUpdate() {
   // Only start auto-update if left badges are enabled
   if (getShowLeftOnColorEnabled()) {
     leftBadgesAutoUpdateInterval = setInterval(() => {
+      if (document.hidden) return;
       const isStillEnabled = getShowLeftOnColorEnabled();
       if (isStillEnabled) {
         updateLeftBadgesOnly();
@@ -9908,6 +9916,7 @@ function startColorMenuAutoUpdate() {
   }
   
   colorMenuAutoUpdateInterval = setInterval(() => {
+    if (document.hidden) return;
     const colorMenu = document.getElementById('bm-color-menu');
     const colorList = document.getElementById('bm-color-list');
     
@@ -9940,6 +9949,7 @@ function startCompactListAutoUpdate() {
   
   // Start auto-update interval
   compactListAutoUpdateInterval = setInterval(() => {
+    if (document.hidden) return;
     const existingCompactList = document.getElementById('bmcf-compact-list');
     if (existingCompactList && existingCompactList.style.display !== 'none') {
       // Only update if the list is visible
