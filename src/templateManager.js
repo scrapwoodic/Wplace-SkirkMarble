@@ -937,6 +937,12 @@ export default class TemplateManager {
              // Get border setting once for the entire tile
              const borderEnabled = this.getBorderEnabled();
              let borderCount = 0;
+
+             // Read these settings ONCE per tile. They were read inside the per-pixel loop
+             // (GM storage + JSON.parse each time = tens of thousands of reads per tile).
+             const enhancedSizeOn = this.getEnhancedSizeEnabled();
+             const crosshairRadiusSetting = enhancedSizeOn ? this.getCrosshairRadius() : 0;
+             const crosshairColorSetting = this.getCrosshairColor();
              
              // Use updated array if wrong colors were detected, otherwise use original
              const finalEnhancedPixelsArray = (this.enhanceWrongColors && wrongColorCount > 0 && typeof updatedEnhancedPixelsArray !== 'undefined') ? updatedEnhancedPixelsArray : enhancedPixelsArray;
@@ -959,7 +965,7 @@ export default class TemplateManager {
                  const isWrongColor = wrongColorPixels.has(pixelCoord);
                  
                  // Build base offsets and optionally add expansion as EXTRA if base is eligible
-                 const enhancedOn = this.getEnhancedSizeEnabled();
+                 const enhancedOn = enhancedSizeOn;
                  const baseOffsets = [[0, -1], [0, 1], [-1, 0], [1, 0]];
                  let crosshairOffsets = baseOffsets.map(([dx, dy]) => [dx, dy, 'center']);
                  if (enhancedOn) {
@@ -985,7 +991,7 @@ export default class TemplateManager {
                      if (!painted || isWrongColor) { baseEligible = true; break; }
                    }
                                      if (baseEligible) {
-                    const radius = this.getCrosshairRadius(); // dynamic radius from settings
+                    const radius = crosshairRadiusSetting; // dynamic radius from settings (read once per tile)
                     for (let d = 2; d <= radius; d++) {
                       crosshairOffsets.push([0, -d, 'center']);
                       crosshairOffsets.push([0, d, 'center']);
@@ -1025,7 +1031,7 @@ export default class TemplateManager {
                    if (skipPainted && !isWrongColor) continue;
                    
                    // Apply crosshair with same color system for both normal and wrong colors
-                   const crosshairColor = this.getCrosshairColor();
+                   const crosshairColor = crosshairColorSetting;
                    
                    data[i] = crosshairColor.rgb[0]; 
                    data[i + 1] = crosshairColor.rgb[1]; 
