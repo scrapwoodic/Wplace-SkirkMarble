@@ -49,7 +49,10 @@ export function negativeSafeModulo(a, b) {
  * @returns {boolean} Whether debug logging is enabled
  * @since 1.0.0 
  */
+let debugEnabledCache = null; // In-memory copy: debugLog() runs thousands of times, storage reads are slow (esp. on phones)
+
 export function getDebugLoggingEnabled() {
+  if (debugEnabledCache !== null) {return debugEnabledCache;}
   try {
     let debugEnabled = null;
     
@@ -65,9 +68,10 @@ export function getDebugLoggingEnabled() {
       if (saved !== null) debugEnabled = JSON.parse(saved);
     }
     
-    return debugEnabled !== null ? debugEnabled : false; // Default to disabled
+    debugEnabledCache = debugEnabled !== null ? !!debugEnabled : false; // Default to disabled
+    return debugEnabledCache;
   } catch (error) {
-    return false; // Default to disabled on error
+    return false; // Default to disabled on error (not cached, so it retries)
   }
 }
 
@@ -76,6 +80,7 @@ export function getDebugLoggingEnabled() {
  * @since 1.0.0
  */
 export function saveDebugLoggingEnabled(enabled) {
+  debugEnabledCache = !!enabled; // Keep the cache in sync
   try {
     const enabledString = JSON.stringify(enabled);
     
